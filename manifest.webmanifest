@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "LETODEN Smart Clock-In",
+  "short_name": "LETODEN",
+  "description": "Staff clock-in and attendance reports for schools.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c2422",
+  "theme_color": "#0c2422",
+  "categories": ["business", "education", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

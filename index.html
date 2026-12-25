@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LETODEN Smart Clock-In</title>
+<meta name="description" content="Staff clock-in and attendance reports for schools.">
+<meta name="theme-color" content="#0c2422">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LETODEN">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0c2422;color:#eaf6f2;font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif}
+#frame{position:fixed;inset:0;width:100%;height:100%;border:0;display:block;background:#0c2422}
+.screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(120% 70% at 50% 0%,#17403c 0%,#0c2422 55%,#081a19 100%);overflow:auto}
+.box{width:min(440px,100%);display:flex;flex-direction:column;gap:16px;text-align:center}
+.logo{width:96px;height:96px;margin:0 auto;object-fit:contain}
+.full{width:200px;height:auto;margin:0 auto 4px;display:block}
+h1{margin:0;font-size:24px}
+p{margin:0;color:#a9cfc6;line-height:1.55}
+label{display:flex;flex-direction:column;gap:8px;text-align:left;font-size:13px;font-weight:600;color:#a9cfc6}
+input{height:54px;border-radius:14px;border:1px solid #2c5556;background:#0c2422;color:#eaf6f2;font:500 15px Inter,"Segoe UI",Roboto,Arial,sans-serif;padding:0 14px;width:100%}
+input:focus,button:focus-visible{outline:3px solid #6ee7a8;outline-offset:2px}
+button{height:54px;border:0;border-radius:14px;background:#6ee7a8;color:#06201c;font:700 17px Inter,"Segoe UI",Roboto,Arial,sans-serif;cursor:pointer}
+button.ghost{background:transparent;color:#bfefd8;border:1px solid #2c5556}
+.err{color:#ff9b9b;font-weight:600;min-height:20px}
+.hint{font-size:13px;color:#a9cfc6}
+#loading{transition:opacity .4s}
+.spin{width:44px;height:44px;margin:0 auto;border-radius:50%;border:4px solid rgba(110,231,168,.2);border-top-color:#6ee7a8;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<!-- 1. First launch: connect the school's link -->
+<div id="setup" class="screen" hidden>
+  <form class="box" id="setupForm">
+    <img class="full" src="icons/logo.png" alt="LETODEN">
+    <h1>Smart Clock-In</h1>
+    <p>Connect this device to your school. Paste the clock-in link you got from LETODEN.</p>
+    <label>School link<input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec"></label>
+    <div class="err" id="err" role="alert"></div>
+    <button type="submit">Connect</button>
+    <button type="button" class="ghost" id="installBtn" hidden>Install the app</button>
+    <p class="hint" id="iosHint" hidden>On iPhone: tap Share, then "Add to Home Screen".</p>
+  </form>
+</div>
+
+<!-- 2. Loading -->
+<div id="loading" class="screen" hidden><div class="box"><img class="logo" src="icons/mark.png" alt=""><div class="spin" aria-hidden="true"></div><p id="loadMsg">Loading...</p></div></div>
+
+<!-- 3. Offline -->
+<div id="offline" class="screen" hidden>
+  <div class="box">
+    <img class="logo" src="icons/mark.png" alt="">
+    <h1>No internet connection</h1>
+    <p>LETODEN needs the internet to record clock-ins. Check the Wi-Fi or mobile data, then try again.</p>
+    <button type="button" id="retry">Try again</button>
+    <button type="button" class="ghost" id="change">Change school link</button>
+  </div>
+</div>
+
+<!-- 4. The school's clock-in system -->
+<iframe id="frame" title="LETODEN Smart Clock-In" allow="clipboard-write" hidden></iframe>
+
+<script>
+const KEY = 'letoden_school_url';
+const $ = id => document.getElementById(id);
+const VALID = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+let schoolUrl = '';
+let page = 'kiosk';
+let loadTimer;
+
+function show(id) { ['setup', 'loading', 'offline'].forEach(x => $(x).hidden = x !== id); }
+function get() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+function save(u) { try { localStorage.setItem(KEY, u); } catch (e) {} }
+function clean(u) { return String(u || '').trim().replace(/[?#].*$/, '').replace(/\/(dev|edit)$/, '/exec'); }
+
+function openPage(p) {
+  page = p || 'kiosk';
+  if (!navigator.onLine) { $('frame').hidden = true; show('offline'); return; }
+  show('loading');
+  $('loadMsg').textContent = page === 'admin' ? 'Opening admin...' : 'Loading...';
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { $('loadMsg').textContent = 'Still loading. Check the internet connection.'; }, 12000);
+  $('frame').src = schoolUrl + (page === 'admin' ? '?page=admin&embed=1' : '?embed=1');
+  $('frame').hidden = false;
+}
+$('frame').addEventListener('load', () => { clearTimeout(loadTimer); show(null); });
+
+// The clock-in and admin pages ask the app to switch pages
+window.addEventListener('message', e => {
+  let host = '';
+  try { host = new URL(e.origin).hostname; } catch (err) { return; }
+  if (!(host === 'script.google.com' || host.endsWith('.googleusercontent.com'))) return;
+  const d = e.data && e.data.letoden;
+  if (d === 'admin' || d === 'kiosk') openPage(d);
+});
+
+window.addEventListener('offline', () => { if (!schoolUrl || !$('setup').hidden) return; $('frame').hidden = true; show('offline'); });
+window.addEventListener('online', () => { if (schoolUrl) openPage(page); });
+$('retry').onclick = () => openPage(page);
+$('change').onclick = () => { $('url').value = schoolUrl; $('frame').hidden = true; show('setup'); };
+
+$('setupForm').onsubmit = e => {
+  e.preventDefault();
+  const u = clean($('url').value);
+  if (!VALID.test(u)) { $('err').textContent = 'That does not look like a LETODEN school link. It should start with https://script.google.com/macros/s/ and end with /exec'; return; }
+  $('err').textContent = '';
+  schoolUrl = u; save(u);
+  history.replaceState(null, '', location.pathname);
+  openPage('kiosk');
+};
+
+// Install button (Android, Windows, Mac, Chromebook)
+let deferred = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('installBtn').hidden = false; });
+$('installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $('installBtn').hidden = true; };
+window.addEventListener('appinstalled', () => { $('installBtn').hidden = true; });
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone) $('iosHint').hidden = false;
+
+// Start: a link with ?s=<school link> connects in one tap; ?setup shows the setup screen
+const params = new URLSearchParams(location.search);
+const fromLink = clean(params.get('s'));
+if (fromLink && VALID.test(fromLink)) { save(fromLink); history.replaceState(null, '', location.pathname); }
+schoolUrl = get();
+if (!schoolUrl || params.has('setup')) { $('url').value = schoolUrl; show('setup'); }
+else openPage('kiosk');
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
