@@ -50,11 +50,17 @@ button.ghost{background:transparent;color:#bfefd8;border:1px solid #2c5556}
     <img class="full" src="icons/logo.png" alt="LETODEN">
     <h1>Smart Clock-In</h1>
     <p>Connect this device to your school. Paste the clock-in link you got from LETODEN.</p>
-    <label>School link<input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste your school link here."></label>
+    <label>School link<input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec"></label>
     <div class="err" id="err" role="alert"></div>
     <button type="submit">Connect</button>
     <button type="button" class="ghost" id="installBtn" hidden>Install the app</button>
     <p class="hint" id="iosHint" hidden>On iPhone: tap Share, then "Add to Home Screen".</p>
+    <details class="hint" style="text-align:left"><summary>Camera not working on this phone?</summary>
+      <p class="hint">Android: open phone Settings › Apps › LETODEN (or Chrome) › Permissions › Camera › Allow. In Chrome you can also open ⋮ › Settings › Site settings › Camera and allow this site.</p>
+      <p class="hint">iPhone: Settings › Safari › Camera › Allow (or Ask).</p>
+      <p class="hint">Then close LETODEN completely and open it again.</p>
+    </details>
+    <p class="hint">App version <span class="ver"></span></p>
   </form>
 </div>
 
@@ -69,6 +75,7 @@ button.ghost{background:transparent;color:#bfefd8;border:1px solid #2c5556}
     <p>LETODEN needs the internet to record clock-ins. Check the Wi-Fi or mobile data, then try again.</p>
     <button type="button" id="retry">Try again</button>
     <button type="button" class="ghost" id="change">Change school link</button>
+    <p class="hint">App version <span class="ver"></span></p>
   </div>
 </div>
 
@@ -82,6 +89,7 @@ button.ghost{background:transparent;color:#bfefd8;border:1px solid #2c5556}
 <iframe id="frame" title="LETODEN Smart Clock-In" allow="clipboard-write" hidden></iframe>
 
 <script>
+const APP_VERSION = '13';                       // shown on the setup screen; change with every update
 const KEY = 'letoden_school_url';
 const $ = id => document.getElementById(id);
 const VALID = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/;
@@ -123,6 +131,7 @@ window.addEventListener('message', e => {
   }
   if (d === 'photo-request') {
     const rid = String(e.data.id || '').slice(0, 40), src = e.source, origin = e.origin;
+    try { src.postMessage({ letoden: 'photo-ack', id: rid, ver: APP_VERSION }, origin); } catch (err) {}   // "this app has a camera, wait for it"
     snap().then(data => { try { src.postMessage({ letoden: 'photo', id: rid, data }, origin); } catch (err) {} });
   }
 });
@@ -150,6 +159,8 @@ window.addEventListener('appinstalled', () => { $('installBtn').hidden = true; }
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone) $('iosHint').hidden = false;
 
+document.querySelectorAll('.ver').forEach(x => { x.textContent = APP_VERSION; });
+
 // Start: a link with ?s=<school link> connects in one tap; ?setup shows the setup screen
 const params = new URLSearchParams(location.search);
 const fromLink = clean(params.get('s'));
@@ -165,20 +176,28 @@ let camStream = null, camOff = null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function stopCam() { if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
+// never wait forever: a hidden or ignored permission question, or a camera that does not start, ends after a few seconds
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+async function openCam() {
+  const ask = c => within(navigator.mediaDevices.getUserMedia(c), 10000);
+  try { return await ask({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }); }
+  catch (err) { if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError' || err.message === 'timeout')) throw err; }
+  return ask({ video: true, audio: false });                         // some phones refuse the size request: try plain
+}
 async function snap() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return '';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { await camNote('This device has no camera the app can use.'); return ''; }
   const v = $('camVideo');
   clearTimeout(camOff);
   $('cam').hidden = false;
   try {
     if (!camStream) {
       $('camMsg').textContent = 'Allow the camera, then look at it';
-      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      camStream = await openCam();
     }
     v.srcObject = camStream;
-    await v.play().catch(() => {});
+    await within(v.play(), 4000).catch(() => {});
     $('camMsg').textContent = 'Look at the camera';
-    for (let i = 0; i < 30 && !v.videoWidth; i++) await wait(100);
+    for (let i = 0; i < 40 && !v.videoWidth; i++) await wait(100);
     await wait(900);                                   // a moment to face the camera and let the light settle
     if (!v.videoWidth) throw new Error('no picture');
     const w = 360, h = Math.round(v.videoHeight * w / v.videoWidth);
@@ -186,17 +205,30 @@ async function snap() {
     c.getContext('2d').drawImage(v, 0, 0, w, h);
     const data = c.toDataURL('image/jpeg', 0.72);
     const f = $('camFlash'); f.style.opacity = '0.8'; setTimeout(() => { f.style.opacity = '0'; }, 120);
+    setTimeout(() => { $('cam').hidden = true; }, 250);
     return data.indexOf('data:image/jpeg') === 0 ? data : '';
   } catch (err) {
     stopCam();
+    const blocked = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+    await camNote(blocked ? 'The camera is blocked for LETODEN. Allow it in the phone\u2019s settings (see the help on the setup screen).'
+      : err && err.message === 'timeout' ? 'The camera did not open. Check that LETODEN is allowed to use the camera, then try again.'
+      : 'The camera could not start. Close other apps using the camera and try again.');
     return '';
   } finally {
-    setTimeout(() => { $('cam').hidden = true; }, 250);
     camOff = setTimeout(stopCam, 60000);
   }
 }
+async function camNote(text) { $('cam').hidden = false; $('camMsg').textContent = text; await wait(3200); $('cam').hidden = true; }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Updates: check GitHub for a newer app each time it opens, and switch to it straight away
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(reg => { reg.update().catch(() => {}); }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded || camStream) return;
+    reloaded = true; location.reload();
+  });
+}
 </script>
 </body>
 </html>
