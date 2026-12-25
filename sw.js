@@ -2,7 +2,7 @@
 // Change VERSION whenever you edit index.html, so devices pick up the new version.
 // Other apps on the same github.io site share this browser storage, so this file
 // only ever touches caches whose names start with "letoden-" and pages inside its own folder.
-const VERSION = 'letoden-v7';
+const VERSION = 'letoden-v12';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo.png', 'icons/mark.png'];
 
 self.addEventListener('install', e => {
